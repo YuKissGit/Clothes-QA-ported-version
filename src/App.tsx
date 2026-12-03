@@ -719,10 +719,10 @@ function CartonView({
     }
     if (
       active.some(
-        (x) => x.grade !== "A" && !x.row.recordId && !x.row.photos.length,
+        (x) => x.grade !== "A" && x.grade !== "B" && !x.row.recordId && !x.row.photos.length,
       )
     ) {
-      notify("B/C/D 级每行都必须至少添加 1 张图片");
+      notify("C/D 级每行都必须至少添加 1 张图片");
       return;
     }
     try {
@@ -893,11 +893,7 @@ function CartonView({
                   disabled={!records.length || editingExisting}
                   onClick={async () => {
                     const inspector = inspectorDraft.trim();
-                    if (!inspector) {
-                      notify("请先填写质检人员");
-                      return;
-                    }
-                    const reference =
+                                        const reference =
                       carton.referenceQty === null
                         ? "无"
                         : String(carton.referenceQty);
@@ -911,7 +907,7 @@ function CartonView({
                             : `少 ${Math.abs(difference)}`;
                     if (
                       !confirm(
-                        `质检人员：${inspector}\n实际质检：${carton.inspectedQty}\n参考数量：${reference}\n差异：${diff}\nA/B/C/D：${carton.gradeA}/${carton.gradeB}/${carton.gradeC}/${carton.gradeD}\n装箱数量：${carton.sealedQty}\n\n确认完成本箱？`,
+                        `质检人员：${inspector || "未填写"}\n实际质检：${carton.inspectedQty}\n参考数量：${reference}\n差异：${diff}\nA/B/C/D：${carton.gradeA}/${carton.gradeB}/${carton.gradeC}/${carton.gradeD}\n装箱数量：${carton.sealedQty}\n\n确认完成本箱？`,
                       )
                     )
                       return;
@@ -1314,9 +1310,9 @@ function GradePanel({
                           </button>
                         </span>
                       ))
-                    : grade === "A"
+                    : grade === "A" || grade === "B"
                       ? "选填：左键选择，右键粘贴"
-                      : "输入条码后必填：左键选择，右键粘贴"}
+                      : "必填：左键选择，右键粘贴"}
                 </span>
             </div>
             <button
@@ -1669,6 +1665,15 @@ function ReportDialog({
   close: () => void;
 }) {
   const [reportCopied, setReportCopied] = useState(false);
+  const [reportRecords, setReportRecords] = useState<RecordRow[]>([]);
+  useEffect(() => {
+    Promise.all(cartons.map((c) => api.listRecords(batch.id, c.id)))
+      .then((rows) => setReportRecords(rows.flat()))
+      .catch(() => setReportRecords([]));
+  }, [batch.id, cartons]);
+  const reasons = (grade: Grade, brandId?: number) => [...new Set(reportRecords
+    .filter((r) => r.grade === grade && (!brandId || cartons.find((c) => c.id === r.cartonId)?.brandId === brandId))
+    .map((r) => r.exceptionReason.trim()).filter(Boolean))].join("、");
   const totals = {
     A: cartons.reduce((n, c) => n + c.gradeA, 0),
     B: cartons.reduce((n, c) => n + c.gradeB, 0),
@@ -1725,6 +1730,7 @@ function ReportDialog({
                 {total
                   ? `${((totals[grade] / total) * 100).toFixed(1)}%`
                   : "0.0%"}
+                {reasons(grade) ? `（${reasons(grade)}）` : ""}
               </small>
               <i
                 style={{
@@ -1744,7 +1750,7 @@ function ReportDialog({
                 const body = brandRows.map((row) => {
                   const total = row.inspected;
                   const percent = (quantity: number) => total ? ((quantity / total) * 100).toFixed(1) : "0.0";
-                  return `${row.name} 共${total}件。\nA级${row.A}件，占${percent(row.A)}%；\nB级${row.B}件，占${percent(row.B)}%；\nC级${row.C}件，占${percent(row.C)}%；\nD级${row.D}件，占${percent(row.D)}%。`;
+                  return `${row.name} 共${total}件。\nA级${row.A}件，占${percent(row.A)}%${reasons("A", row.id) ? `（${reasons("A", row.id)}）` : ""}；\nB级${row.B}件，占${percent(row.B)}%${reasons("B", row.id) ? `（${reasons("B", row.id)}）` : ""}；\nC级${row.C}件，占${percent(row.C)}%${reasons("C", row.id) ? `（${reasons("C", row.id)}）` : ""}；\nD级${row.D}件，占${percent(row.D)}%${reasons("D", row.id) ? `（${reasons("D", row.id)}）` : ""}。`;
                 }).join("\n\n");
                 await writeText(`${heading}\n\n${body}`);
                 setReportCopied(true);

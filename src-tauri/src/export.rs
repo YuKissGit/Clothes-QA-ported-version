@@ -45,18 +45,20 @@ pub fn export_brand(
     fs::create_dir_all(&output_dir)?;
     let seal_template = find_template(&resource_dir, "template-2.xlsx")?;
     let report_template = find_template(&resource_dir, "template-1.xlsx")?;
-    let (batch_no, date): (String, String) = db.connection().query_row(
-        "SELECT batch_no,inspection_date FROM batches WHERE id=?",
+    let date: String = db.connection().query_row(
+        "SELECT inspection_date FROM batches WHERE id=?",
         [batch_id],
-        |r| Ok((r.get(0)?, r.get(1)?)),
+        |r| r.get(0),
     )?;
     let brand_name: String = db.connection().query_row(
         "SELECT name FROM brands WHERE id=? AND batch_id=?", [brand_id, batch_id], |r| r.get(0),
     )?;
     let safe = date.replace('-', "");
     let brand_safe = safe_filename(&brand_name);
-    let seal_out = output_dir.join(format!("封箱单 {} {} {}.xlsx", batch_no, brand_safe, safe));
-    let report_out = output_dir.join(format!("入库质检报告 {} {} {}.xlsx", batch_no, brand_safe, safe));
+    let inspected: i64 = db.list_brand_cartons(batch_id, brand_id)?.iter().filter(|c| c.status == "completed").map(|c| c.inspected_qty).sum();
+    let suffix = format!("{} {}-抽检{}件", brand_safe, safe, inspected);
+    let seal_out = output_dir.join(format!("封箱单 {suffix}.xlsx"));
+    let report_out = output_dir.join(format!("入库质检报告 {suffix}.xlsx"));
     export_seal(db, batch_id, brand_id, &seal_template, &seal_out)?;
     export_report(db, batch_id, brand_id, &report_template, &report_out)?;
     Ok(vec![
@@ -279,6 +281,10 @@ fn find_template(resource_dir: &Path, name: &str) -> Result<PathBuf> {
 
 fn export_seal(db: &Database, batch_id: i64, brand_id: i64, template: &Path, out: &Path) -> Result<()> {
     let mut book = reader::xlsx::read(template)?;
+    let d_template = book
+        .get_sheet(&0)
+        .cloned()
+        .context("The packing-list template has no worksheet to copy")?;
     let cartons: Vec<_> = db
         .list_brand_cartons(batch_id, brand_id)?
         .into_iter()
@@ -401,6 +407,36 @@ fn export_seal(db: &Database, batch_id: i64, brand_id: i64, template: &Path, out
     for name in original_names.into_iter().skip(cartons.len()) {
         let _ = book.remove_sheet_by_name(&name);
     }
+    // Start from the untouched template so a carton sheet's previous subtotal,
+    // merged cells, and hidden rows cannot leave gaps in the consolidated D sheet.
+    let mut d_sheet = d_template;
+    d_sheet.set_name("D");
+    d_sheet.get_merge_cells_mut().retain(|range| range.get_range() == "A1:G1");
+    let styles = ['A','B','C','D','E','F','G'].iter().map(|c| d_sheet.get_cell(format!("{c}3")).unwrap().get_style().clone()).collect::<Vec<_>>();
+    let totals = ['A','B','C','D','E','F','G'].iter().map(|c| d_sheet.get_cell(format!("{c}19")).unwrap().get_style().clone()).collect::<Vec<_>>();
+    let last_template_row = d_sheet.get_highest_row().max(34);
+    for row in 3..=last_template_row {
+        d_sheet.get_row_dimension_mut(&(row as u32)).set_hidden(false);
+        for col in ['A','B','C','D','E','F','G'] { d_sheet.get_cell_mut(format!("{col}{row}")).set_value(""); }
+    }
+    let mut emitted = 0usize;
+    for carton in &cartons { for r in db.list_records(batch_id, Some(carton.id))?.into_iter().filter(|r| r.grade == "D") { for _ in 0..r.quantity {
+        emitted += 1; let row = emitted + 2;
+        d_sheet.get_row_dimension_mut(&(row as u32)).set_height(24.0).set_hidden(false);
+        for (i,col) in ['A','B','C','D','E','F','G'].iter().enumerate() { d_sheet.get_cell_mut(format!("{col}{row}")).set_style(styles[i].clone()); }
+        d_sheet.get_cell_mut(format!("A{row}")).set_value_number(emitted as f64);
+        d_sheet.get_cell_mut(format!("C{row}")).set_value_string(&carton.carton_no).get_style_mut().get_number_format_mut().set_format_code(umya_spreadsheet::NumberingFormat::FORMAT_TEXT);
+        d_sheet.get_cell_mut(format!("D{row}")).set_value_string(&r.barcode).get_style_mut().get_number_format_mut().set_format_code(umya_spreadsheet::NumberingFormat::FORMAT_TEXT);
+        d_sheet.get_cell_mut(format!("E{row}")).set_value_number(1.0); d_sheet.get_cell_mut(format!("F{row}")).set_value("D"); d_sheet.get_cell_mut(format!("G{row}")).set_value(&r.exception_reason);
+    } } }
+    let total_row = emitted + 3;
+    for (i,col) in ['A','B','C','D','E','F','G'].iter().enumerate() { d_sheet.get_cell_mut(format!("{col}{total_row}")).set_style(totals[i].clone()); }
+    d_sheet.add_merge_cells(format!("A{total_row}:B{total_row}")); d_sheet.get_cell_mut(format!("A{total_row}")).set_value("小计Total"); d_sheet.get_cell_mut(format!("E{total_row}")).set_value_number(emitted as f64);
+    d_sheet.get_row_dimension_mut(&(total_row as u32)).set_height(63.0).set_hidden(false);
+    for row in ((total_row + 1) as u32)..=last_template_row.max((total_row + 1) as u32) {
+        d_sheet.get_row_dimension_mut(&row).set_hidden(true);
+    }
+    book.add_sheet(d_sheet).map_err(|e| anyhow::anyhow!("Unable to add D worksheet: {e}"))?;
     writer::xlsx::write(&book, out)?;
     Ok(())
 }

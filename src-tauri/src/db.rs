@@ -758,8 +758,8 @@ fn validate_record(
     if exception_reason.trim().is_empty() {
         bail!("异常原因为必填项")
     }
-    if grade != "A" && photo_count == 0 {
-        bail!("B/C/D 级每条记录至少需要 1 张图片")
+    if matches!(grade, "C" | "D") && photo_count == 0 {
+        bail!("C/D 级每条记录至少需要 1 张图片")
     }
     if photo_count > 3 {
         bail!("Maximum 3 images per record")

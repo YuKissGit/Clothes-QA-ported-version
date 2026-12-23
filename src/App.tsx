@@ -14,6 +14,14 @@ import type {
 } from "./types";
 import "./features.css";
 
+const gradeNames: Record<Grade, string> = {
+  A: "良品",
+  B: "可修",
+  C: "不可修",
+  D: "可增值",
+};
+const gradeDisplayOrder: Grade[] = ["A", "D", "B", "C"];
+
 const emptyBatch = {
   batchNo: `QA-${new Date().toISOString().slice(0, 10).replaceAll("-", "")}`,
   inspectionDate: new Date().toISOString().slice(0, 10),
@@ -332,6 +340,33 @@ function App() {
             导出 Excel
           </button>
           <button
+            className="danger"
+            disabled={cartons.every((item) => item.status === "completed" || item.inspectedQty > 0)}
+            onClick={async () => {
+              const emptyCount = cartons.filter(
+                (item) => item.status !== "completed" && item.inspectedQty === 0,
+              ).length;
+              if (emptyCount === 0) {
+                setMessage("没有可删除的空箱");
+                return;
+              }
+              if (hasUnsavedChanges) {
+                setMessage("当前箱号有未保存的录入内容，请先保存或取消后再删除空箱");
+                return;
+              }
+              if (!confirm(`将删除当前品牌中 ${emptyCount} 个未完成且没有质检记录的空箱，已完成箱和有质检记录的箱会保留。此操作无法撤销，是否继续？`)) return;
+              try {
+                const deleted = await api.deleteEmptyCartons(batch.id, brand.id);
+                await refreshBatch(batch);
+                setMessage(deleted > 0 ? `已删除 ${deleted} 个空箱` : "没有可删除的空箱");
+              } catch (error) {
+                showError(error);
+              }
+            }}
+          >
+            删除所有的空箱
+          </button>
+          <button
             className="primary"
             onClick={() =>
               (
@@ -511,7 +546,7 @@ type DraftRow = {
   photos: PhotoInput[];
 };
 const defaultReason = (grade: Grade) =>
-  grade === "A" ? "吊牌无价格" : grade === "B" ? "吊牌有价格" : "";
+  grade === "A" ? "吊牌无价格" : grade === "D" ? "吊牌有价格" : "";
 const newDraft = (grade: Grade): DraftRow => ({
   id: Date.now() + Math.random(),
   barcode: "",
@@ -555,9 +590,9 @@ function CartonView({
   const stats = useMemo(
     () => [
       ["A", carton.gradeA],
+      ["D", carton.gradeD],
       ["B", carton.gradeB],
       ["C", carton.gradeC],
-      ["D", carton.gradeD],
     ],
     [carton],
   );
@@ -656,7 +691,7 @@ function CartonView({
       notify(String(error));
     }
   };
-  const active = (["A", "B", "C", "D"] as Grade[]).flatMap((grade) =>
+  const active = gradeDisplayOrder.flatMap((grade) =>
     drafts[grade]
       .filter((r) => r.barcode.trim())
       .map((row) => ({ grade, row })),
@@ -667,7 +702,7 @@ function CartonView({
         records.map((record) => api.listRecordPhotos(record.id)),
       );
       const grouped = Object.fromEntries(
-        (["A", "B", "C", "D"] as Grade[]).map((grade) => {
+        gradeDisplayOrder.map((grade) => {
         const rows = records
           .map((record, index) => ({ record, photos: photoGroups[index] }))
           .filter(({ record }) => record.grade === grade)
@@ -719,10 +754,10 @@ function CartonView({
     }
     if (
       active.some(
-        (x) => x.grade !== "A" && x.grade !== "B" && !x.row.recordId && !x.row.photos.length,
+        (x) => (x.grade === "B" || x.grade === "C") && !x.row.recordId && !x.row.photos.length,
       )
     ) {
-      notify("C/D 级每行都必须至少添加 1 张图片");
+      notify("B/C 级每行都必须至少添加 1 张图片");
       return;
     }
     try {
@@ -842,7 +877,7 @@ function CartonView({
             <h3>{editingExisting ? "修改本箱录入信息" : "质检录入"}</h3>
             {editingExisting && <button onClick={cancelEdit}>取消修改</button>}
           </div>
-          {(["A", "B", "C", "D"] as Grade[]).map((grade) => (
+          {gradeDisplayOrder.map((grade) => (
             <GradePanel
               key={grade}
               grade={grade}
@@ -907,7 +942,7 @@ function CartonView({
                             : `少 ${Math.abs(difference)}`;
                     if (
                       !confirm(
-                        `质检人员：${inspector || "未填写"}\n实际质检：${carton.inspectedQty}\n参考数量：${reference}\n差异：${diff}\nA/B/C/D：${carton.gradeA}/${carton.gradeB}/${carton.gradeC}/${carton.gradeD}\n装箱数量：${carton.sealedQty}\n\n确认完成本箱？`,
+                        `质检人员：${inspector || "未填写"}\n实际质检：${carton.inspectedQty}\n参考数量：${reference}\n差异：${diff}\nA良品/B可修/C不可修/D可增值：${carton.gradeA}/${carton.gradeB}/${carton.gradeC}/${carton.gradeD}\n装箱数量（A+B+D）：${carton.sealedQty}\n\n确认完成本箱？`,
                       )
                     )
                       return;
@@ -1003,13 +1038,13 @@ function CartonView({
             type="button"
             className="copy-seal-summary"
             onClick={async () => {
-              const parts = (["A", "B", "C"] as Grade[])
+              const parts = (["A", "D", "B"] as Grade[])
                 .map((grade) => [grade, carton[`grade${grade}` as keyof Carton]] as const)
                 .filter(([, count]) => Number(count) > 0)
                 .map(([grade, count]) => `${grade} ${count}件`);
               let text = `${carton.cartonNo}箱封箱，共${carton.sealedQty}件`;
               if (parts.length) text += `，其中${parts.join("，")}`;
-              if (carton.gradeD > 0) text += `，已取出${carton.gradeD}件D`;
+              if (carton.gradeC > 0) text += `，已取出${carton.gradeC}件C`;
               try {
                 await writeText(text);
                 notify("封箱信息已复制");
@@ -1168,7 +1203,7 @@ function GradePanel({
     <>
       <div className={`grade-panel panel-${grade}`}>
         <div className="grade-panel-title">
-          <span className={`grade g${grade}`}>{grade}级</span>
+          <span className={`grade g${grade}`}>{grade}级 · {gradeNames[grade]}</span>
           <input
             className="add-row-count"
             type="number"
@@ -1310,7 +1345,7 @@ function GradePanel({
                           </button>
                         </span>
                       ))
-                    : grade === "A" || grade === "B"
+                    : grade === "A" || grade === "D"
                       ? "选填：左键选择，右键粘贴"
                       : "必填：左键选择，右键粘贴"}
                 </span>
@@ -1722,9 +1757,9 @@ function ReportDialog({
           <button onClick={close}>关闭</button>
         </div>
         <div className="report-grades">
-          {(["A", "B", "C", "D"] as Grade[]).map((grade) => (
+          {gradeDisplayOrder.map((grade) => (
             <div className={`report-grade panel-${grade}`} key={grade}>
-              <span className={`grade g${grade}`}>{grade}级</span>
+              <span className={`grade g${grade}`}>{grade}级 · {gradeNames[grade]}</span>
               <strong>{totals[grade]}</strong>
               <small>
                 {total
@@ -1750,7 +1785,10 @@ function ReportDialog({
                 const body = brandRows.map((row) => {
                   const total = row.inspected;
                   const percent = (quantity: number) => total ? ((quantity / total) * 100).toFixed(1) : "0.0";
-                  return `${row.name} 共${total}件。\nA级${row.A}件，占${percent(row.A)}%${reasons("A", row.id) ? `（${reasons("A", row.id)}）` : ""}；\nB级${row.B}件，占${percent(row.B)}%${reasons("B", row.id) ? `（${reasons("B", row.id)}）` : ""}；\nC级${row.C}件，占${percent(row.C)}%${reasons("C", row.id) ? `（${reasons("C", row.id)}）` : ""}；\nD级${row.D}件，占${percent(row.D)}%${reasons("D", row.id) ? `（${reasons("D", row.id)}）` : ""}。`;
+                  const gradeSummary = gradeDisplayOrder
+                    .map((grade) => `${grade}级${row[grade]}件，占${percent(row[grade])}%${reasons(grade, row.id) ? `（${reasons(grade, row.id)}）` : ""}`)
+                    .join("；\n");
+                  return `${row.name} 共${total}件。\n${gradeSummary}。`;
                 }).join("\n\n");
                 await writeText(`${heading}\n\n${body}`);
                 setReportCopied(true);
@@ -1759,8 +1797,8 @@ function ReportDialog({
             </div>
             <div className="report-table">
               <table>
-                <thead><tr><th>品牌</th><th>总箱数</th><th>已完成</th><th>未完成</th><th>A</th><th>B</th><th>C</th><th>D</th><th>质检数量</th></tr></thead>
-                <tbody>{brandRows.map((row) => <tr key={row.id}><td>{row.name}</td><td>{row.cartons}</td><td>{row.completed}</td><td>{row.cartons - row.completed}</td><td>{row.A}</td><td>{row.B}</td><td>{row.C}</td><td>{row.D}</td><td>{row.inspected}</td></tr>)}</tbody>
+                <thead><tr><th>品牌</th><th>总箱数</th><th>已完成</th><th>未完成</th>{gradeDisplayOrder.map((grade) => <th key={grade}>{grade}</th>)}<th>质检数量</th></tr></thead>
+                <tbody>{brandRows.map((row) => <tr key={row.id}><td>{row.name}</td><td>{row.cartons}</td><td>{row.completed}</td><td>{row.cartons - row.completed}</td>{gradeDisplayOrder.map((grade) => <td key={grade}>{row[grade]}</td>)}<td>{row.inspected}</td></tr>)}</tbody>
               </table>
               {!brandRows.length && <p className="table-empty">暂无品牌数据</p>}
             </div>

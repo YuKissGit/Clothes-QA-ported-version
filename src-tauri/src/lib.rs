@@ -80,6 +80,10 @@ fn delete_carton(db: State<AppDb>, id: i64) -> Result<(), String> {
     result(db.lock().unwrap().delete_carton(id))
 }
 #[tauri::command]
+fn delete_empty_cartons(db: State<AppDb>, batch_id: i64, brand_id: i64) -> Result<usize, String> {
+    result(db.lock().unwrap().delete_empty_cartons(batch_id, brand_id))
+}
+#[tauri::command]
 fn list_records(
     db: State<AppDb>,
     batch_id: i64,
@@ -219,7 +223,16 @@ fn read_carton_import(path: &std::path::Path) -> anyhow::Result<Vec<CartonProduc
     let value = |row: u32, name: &str| -> String {
         columns
             .get(name)
-            .map(|column| sheet.get_formatted_value((column, &row)).trim().to_string())
+            .and_then(|column| sheet.get_cell((*column, row)))
+            .map(|cell| {
+                let value = match cell.get_data_type() {
+                    // Keep identifiers exactly as entered when Excel stores them as text.
+                    "s" | "str" | "inlineStr" => cell.get_value().to_string(),
+                    // Numeric cells still honor their Excel display format, including 000... masks.
+                    _ => cell.get_formatted_value(),
+                };
+                value.trim().to_string()
+            })
             .unwrap_or_default()
     };
     let mut rows = Vec::new();
@@ -407,6 +420,7 @@ pub fn run() {
             rename_carton,
             update_carton_inspector,
             delete_carton,
+            delete_empty_cartons,
             list_records,
             create_record,
             replace_carton_records,

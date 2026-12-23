@@ -31,6 +31,8 @@ export const api = {
   updateCartonInspector: (id: number, inspector: string) =>
     invoke<void>("update_carton_inspector", { id, inspector }),
   deleteCarton: (id: number) => invoke<void>("delete_carton", { id }),
+  deleteEmptyCartons: (batchId: number, brandId: number) =>
+    invoke<number>("delete_empty_cartons", { batchId, brandId }),
   importCartons: (batchId: number, brandId: number, path: string) =>
     invoke<ImportResult>("import_cartons", { batchId, brandId, path }),
   exportCartonTemplate: (path: string) =>

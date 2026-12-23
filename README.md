@@ -8,10 +8,11 @@ A fully offline desktop application for macOS. It requires no network connection
 - Carton numbers, UPCs, and reference quantities can be imported from an `.xlsx` file using the `p.xlsx` format.
 - The carton sidebar displays up to 70 cartons per page.
 - Multiple rows can be added under grades A, B, C, and D.
-- Each row contains a product barcode, quantity, optional exception reason, and up to three JPG or PNG images.
+- Grade meanings are A = good, B = repairable, C = non-repairable, and D = value-added. Grades B and C require at least one photo per record; A and D do not.
+- Each row contains a product barcode, quantity, required exception reason, and up to three JPG or PNG images.
 - The default quantity is 1 for every grade and can be changed.
 - Each entry row is stored as an independent inspection record.
-- Grade D items are automatically excluded from the packed quantity. Packed quantity equals A + B + C.
+- Grade C items are automatically excluded from the packed quantity. Packed quantity equals A + B + D.
 - A carton can only be completed after at least one inspection record has been entered.
 - Completed cartons can be reopened for editing.
 - Carton edits are saved as a single transaction, preventing partially saved changes.
@@ -22,10 +23,10 @@ A fully offline desktop application for macOS. It requires no network connection
 
 Each export produces two workbooks:
 
-- `封箱单 BatchNumber Date.xlsx`: generated from `template-2.xlsx`. Each carton receives its own worksheet. Additional worksheets are created automatically when the carton count exceeds the number of worksheets in the template. There is no 42-carton limit. Only grades A, B, and C are included, with quantities expanded to one item per row. Grade D is excluded.
-- `入库质检报告 BatchNumber Date.xlsx`: generated from `template-1.xlsx`. It retains the A/B/C/D grade worksheets and the `瑕疵照片 Sample` worksheet.
+- `封箱单 BatchNumber Date.xlsx`: generated from `template-2.xlsx`. Each carton receives its own worksheet. Additional worksheets are created automatically when the carton count exceeds the number of worksheets in the template. There is no 42-carton limit. Grades A, B, and D are included, with quantities expanded to one item per row. Grade C is excluded from carton sheets and listed on a consolidated C worksheet.
+- `入库质检报告 BatchNumber Date.xlsx`: generated from `template-1.xlsx`. It includes worksheets for A 良品, B 可修, C 不可修, D 可增值, and `瑕疵照片 Sample`.
 
-Grade worksheets expand every quantity to one item per row. In the exception-image worksheet, each grade B record occupies one row and retains its entered quantity, while grades C and D are expanded to one item per row. Columns G, H, and I have a width of 50, and data rows have a height of 60. Up to three images are anchored to move and resize with their cells.
+Grade worksheets expand every quantity to one item per row. In the exception-image worksheet, each grade A or D record occupies one row and retains its entered quantity, while grades B and C are expanded to one item per row. Columns G, H, and I have a width of 50, and data rows have a height of 60. Up to three images are anchored to move and resize with their cells.
 
 ## Local Development
 

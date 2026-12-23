@@ -160,33 +160,31 @@ mod tests {
         assert_eq!(*photos.get_row_dimension(&2).unwrap().get_height(), 400.0);
         assert_eq!(photos.get_value("A2"), "备注内容");
         assert_eq!(photos.get_value("B2"), "B");
-        assert_eq!(photos.get_value("C2"), "17");
+        assert_eq!(photos.get_value("C2"), "1");
         assert_eq!(photos.get_value("D2"), "001");
         assert_eq!(photos.get_value("E2"), "SKU-001");
         assert_eq!(photos.get_value("F2"), "N/A");
-        assert_eq!(photos.get_value("B52"), "D");
-        assert_eq!(photos.get_value("B53"), "A");
-        assert_eq!(photos.get_value("E53"), "SKU-A-WITH-PHOTO");
+        assert_eq!(photos.get_value("B18"), "B");
+        assert_eq!(photos.get_value("B19"), "D");
+        assert_eq!(photos.get_value("C19"), "50");
+        assert_eq!(photos.get_value("B20"), "A");
+        assert_eq!(photos.get_value("E20"), "SKU-A-WITH-PHOTO");
         assert_eq!(
-            photos.get_cell("A52").unwrap().get_style(),
+            photos.get_cell("A19").unwrap().get_style(),
             photos.get_cell("A2").unwrap().get_style()
         );
-        let grade_b = report.get_sheet_by_name("B 可增值").unwrap();
+        let grade_b = report.get_sheet_by_name("B 可修").unwrap();
         assert_eq!(grade_b.get_value("A2"), "");
         assert_eq!(grade_b.get_value("B2"), "001");
         assert_eq!(grade_b.get_value("C2"), "SKU-001");
         assert_eq!(grade_b.get_value("F2"), "备注内容");
         assert_eq!(grade_b.get_value("C18"), "SKU-001");
-        let grade_d = report.get_sheet_by_name("D 不可修復").unwrap();
-        assert_eq!(grade_d.get_value("C51"), "SKU-D");
-        assert_eq!(
-            grade_d.get_cell("B51").unwrap().get_style(),
-            grade_d.get_cell("B2").unwrap().get_style()
-        );
+        let grade_d = report.get_sheet_by_name("D 可增值").unwrap();
+        assert_eq!(grade_d.get_value("C2"), "SKU-D");
         for column in ["G", "H", "I"] {
             assert_eq!(*photos.get_column_dimension(column).unwrap().get_width(), 50.0);
         }
-        assert_eq!(photos.get_image_collection().len(), 52);
+        assert_eq!(photos.get_image_collection().len(), 19);
         let image = &photos.get_image_collection()[0];
         let anchor = image.get_two_cell_anchor().unwrap();
         assert_eq!(anchor.get_from_marker().get_coordinate(), "G2");
@@ -332,7 +330,7 @@ fn export_seal(db: &Database, batch_id: i64, brand_id: i64, template: &Path, out
             }
         }
         let records = db.list_records(batch_id, Some(carton.id))?;
-        let kept: Vec<_> = records.iter().filter(|r| r.grade != "D").collect();
+        let kept: Vec<_> = records.iter().filter(|r| r.grade != "C").collect();
         let mut emitted = 0usize;
         for r in &kept {
             for _ in 0..r.quantity {
@@ -384,13 +382,13 @@ fn export_seal(db: &Database, batch_id: i64, brand_id: i64, template: &Path, out
         sheet
             .get_cell_mut(format!("E{total_row}"))
             .set_value_number(emitted as f64);
-        if carton.grade_d > 0 {
+        if carton.grade_c > 0 {
             sheet
                 .get_cell_mut(format!("G{total_row}"))
                 .set_value(format!(
-                    "原箱共{}件，取出{}件D",
+                    "原箱共{}件，取出{}件C",
                     carton.reference_qty.unwrap_or(carton.inspected_qty),
-                    carton.grade_d
+                    carton.grade_c
                 ))
                 .get_style_mut()
                 .get_alignment_mut()
@@ -408,9 +406,9 @@ fn export_seal(db: &Database, batch_id: i64, brand_id: i64, template: &Path, out
         let _ = book.remove_sheet_by_name(&name);
     }
     // Start from the untouched template so a carton sheet's previous subtotal,
-    // merged cells, and hidden rows cannot leave gaps in the consolidated D sheet.
+    // merged cells, and hidden rows cannot leave gaps in the consolidated C sheet.
     let mut d_sheet = d_template;
-    d_sheet.set_name("D");
+    d_sheet.set_name("C");
     d_sheet.get_merge_cells_mut().retain(|range| range.get_range() == "A1:G1");
     let styles = ['A','B','C','D','E','F','G'].iter().map(|c| d_sheet.get_cell(format!("{c}3")).unwrap().get_style().clone()).collect::<Vec<_>>();
     let totals = ['A','B','C','D','E','F','G'].iter().map(|c| d_sheet.get_cell(format!("{c}19")).unwrap().get_style().clone()).collect::<Vec<_>>();
@@ -420,14 +418,14 @@ fn export_seal(db: &Database, batch_id: i64, brand_id: i64, template: &Path, out
         for col in ['A','B','C','D','E','F','G'] { d_sheet.get_cell_mut(format!("{col}{row}")).set_value(""); }
     }
     let mut emitted = 0usize;
-    for carton in &cartons { for r in db.list_records(batch_id, Some(carton.id))?.into_iter().filter(|r| r.grade == "D") { for _ in 0..r.quantity {
+    for carton in &cartons { for r in db.list_records(batch_id, Some(carton.id))?.into_iter().filter(|r| r.grade == "C") { for _ in 0..r.quantity {
         emitted += 1; let row = emitted + 2;
         d_sheet.get_row_dimension_mut(&(row as u32)).set_height(24.0).set_hidden(false);
         for (i,col) in ['A','B','C','D','E','F','G'].iter().enumerate() { d_sheet.get_cell_mut(format!("{col}{row}")).set_style(styles[i].clone()); }
         d_sheet.get_cell_mut(format!("A{row}")).set_value_number(emitted as f64);
         d_sheet.get_cell_mut(format!("C{row}")).set_value_string(&carton.carton_no).get_style_mut().get_number_format_mut().set_format_code(umya_spreadsheet::NumberingFormat::FORMAT_TEXT);
         d_sheet.get_cell_mut(format!("D{row}")).set_value_string(&r.barcode).get_style_mut().get_number_format_mut().set_format_code(umya_spreadsheet::NumberingFormat::FORMAT_TEXT);
-        d_sheet.get_cell_mut(format!("E{row}")).set_value_number(1.0); d_sheet.get_cell_mut(format!("F{row}")).set_value("D"); d_sheet.get_cell_mut(format!("G{row}")).set_value(&r.exception_reason);
+        d_sheet.get_cell_mut(format!("E{row}")).set_value_number(1.0); d_sheet.get_cell_mut(format!("F{row}")).set_value("C"); d_sheet.get_cell_mut(format!("G{row}")).set_value(&r.exception_reason);
     } } }
     let total_row = emitted + 3;
     for (i,col) in ['A','B','C','D','E','F','G'].iter().enumerate() { d_sheet.get_cell_mut(format!("{col}{total_row}")).set_style(totals[i].clone()); }
@@ -436,7 +434,7 @@ fn export_seal(db: &Database, batch_id: i64, brand_id: i64, template: &Path, out
     for row in ((total_row + 1) as u32)..=last_template_row.max((total_row + 1) as u32) {
         d_sheet.get_row_dimension_mut(&row).set_hidden(true);
     }
-    book.add_sheet(d_sheet).map_err(|e| anyhow::anyhow!("Unable to add D worksheet: {e}"))?;
+    book.add_sheet(d_sheet).map_err(|e| anyhow::anyhow!("Unable to add C worksheet: {e}"))?;
     writer::xlsx::write(&book, out)?;
     Ok(())
 }
@@ -455,13 +453,13 @@ fn export_report(db: &Database, batch_id: i64, brand_id: i64, template: &Path, o
         .into_iter()
         .filter(|record| completed_carton_ids.contains(&record.carton_id))
         .collect();
-    for (name, grade) in [
-        ("A 良品", "A"),
-        ("B 可增值", "B"),
-        ("C 可修復", "C"),
-        ("D 不可修復", "D"),
+    for (template_name, output_name, grade) in [
+        ("A 良品", "A 良品", "A"),
+        ("B 可增值", "B 可修", "B"),
+        ("C 可修復", "C 不可修", "C"),
+        ("D 不可修復", "D 可增值", "D"),
     ] {
-        if let Some(s) = book.get_sheet_by_name_mut(name) {
+        if let Some(s) = book.get_sheet_by_name_mut(template_name) {
             s.remove_column("H", &2);
             let body_styles = ['A', 'B', 'C', 'D', 'E', 'F']
                 .iter()
@@ -502,6 +500,7 @@ fn export_report(db: &Database, batch_id: i64, brand_id: i64, template: &Path, o
                     s.get_cell_mut(format!("F{row}")).set_value(&r.exception_reason);
                 }
             }
+            s.set_name(output_name);
         }
     }
     if let Some(s) = book.get_sheet_by_name_mut("瑕疵照片 Sample") {
@@ -529,21 +528,21 @@ fn export_report(db: &Database, batch_id: i64, brand_id: i64, template: &Path, o
             if source.grade == "A" && photos.is_empty() {
                 continue;
             }
-            let seal_sequence = if source.quantity > 1 || source.grade == "D" {
+            let seal_sequence = if source.quantity > 1 || source.grade == "C" {
                 "N/A".to_string()
             } else {
                 let previous: i64 = records
                     .iter()
                     .filter(|record| {
                         record.carton_id == source.carton_id
-                            && record.grade != "D"
+                            && record.grade != "C"
                             && record.id < source.id
                     })
                     .map(|record| record.quantity)
                     .sum();
                 (previous + 1).to_string()
             };
-            let copies = if matches!(source.grade.as_str(), "A" | "B") { 1 } else { source.quantity };
+            let copies = if matches!(source.grade.as_str(), "A" | "D") { 1 } else { source.quantity };
             for _ in 0..copies {
                 emitted += 1;
                 let row = emitted + 1;
@@ -558,7 +557,7 @@ fn export_report(db: &Database, batch_id: i64, brand_id: i64, template: &Path, o
                 }
                 s.get_cell_mut(format!("A{row}")).set_value(&source.exception_reason);
                 s.get_cell_mut(format!("B{row}")).set_value(&source.grade);
-                s.get_cell_mut(format!("C{row}")).set_value_number(if matches!(source.grade.as_str(), "A" | "B") { source.quantity as f64 } else { 1.0 });
+                s.get_cell_mut(format!("C{row}")).set_value_number(if matches!(source.grade.as_str(), "A" | "D") { source.quantity as f64 } else { 1.0 });
                 s.get_cell_mut(format!("D{row}"))
                     .set_value_string(&source.carton_no)
                     .get_style_mut()

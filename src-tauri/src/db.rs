@@ -260,6 +260,19 @@ impl Database {
         Ok(())
     }
 
+    pub fn delete_empty_cartons(&mut self, batch_id: i64, brand_id: i64) -> Result<usize> {
+        ensure_brand(&self.conn, batch_id, brand_id)?;
+        let deleted = self.conn.execute(
+            "DELETE FROM cartons
+             WHERE batch_id=? AND brand_id=? AND status<>'completed'
+               AND NOT EXISTS (
+                 SELECT 1 FROM inspection_records r WHERE r.carton_id=cartons.id
+               )",
+            params![batch_id, brand_id],
+        )?;
+        Ok(deleted)
+    }
+
     pub fn list_cartons(&self, batch_id: i64) -> Result<Vec<Carton>> {
         self.list_cartons_scoped(batch_id, None)
     }
@@ -287,7 +300,7 @@ impl Database {
         let rows = statement
             .query_map(params![batch_id, brand_id, brand_id], |row| {
                 let inspected: i64 = row.get(6)?;
-                let grade_d: i64 = row.get(10)?;
+                let grade_c: i64 = row.get(9)?;
                 Ok(Carton {
                     id: row.get(0)?,
                     brand_id: row.get(1)?,
@@ -299,8 +312,8 @@ impl Database {
                     grade_a: row.get(7)?,
                     grade_b: row.get(8)?,
                     grade_c: row.get(9)?,
-                    grade_d,
-                    sealed_qty: inspected - grade_d,
+                    grade_d: row.get(10)?,
+                    sealed_qty: inspected - grade_c,
                     status: row.get(11)?,
                 })
             })?
@@ -758,8 +771,8 @@ fn validate_record(
     if exception_reason.trim().is_empty() {
         bail!("异常原因为必填项")
     }
-    if matches!(grade, "C" | "D") && photo_count == 0 {
-        bail!("C/D 级每条记录至少需要 1 张图片")
+    if matches!(grade, "B" | "C") && photo_count == 0 {
+        bail!("B/C 级每条记录至少需要 1 张图片")
     }
     if photo_count > 3 {
         bail!("Maximum 3 images per record")
@@ -920,7 +933,7 @@ mod tests {
         db.create_record(input(batch_id, carton_id, "002", "D", 1))
             .unwrap();
         let carton = db.list_cartons(batch_id).unwrap().remove(0);
-        assert_eq!((carton.grade_b, carton.grade_d, carton.sealed_qty), (3, 1, 3));
+        assert_eq!((carton.grade_b, carton.grade_d, carton.sealed_qty), (3, 1, 4));
     }
 
     #[test]
@@ -979,16 +992,22 @@ mod tests {
     }
 
     #[test]
-    fn grade_a_allows_no_photo_but_other_grades_require_one() {
+    fn only_grades_b_and_c_require_photos() {
         let mut db = setup();
         let batch_id = batch(&mut db);
         let carton_id = db.create_carton(batch_id, "352".into()).unwrap();
         let mut grade_a = input(batch_id, carton_id, "A-001", "A", 1);
         grade_a.photos.clear();
         assert!(db.create_record(grade_a).is_ok());
-        let mut grade_b = input(batch_id, carton_id, "B-001", "B", 1);
-        grade_b.photos.clear();
-        assert!(db.create_record(grade_b).is_err());
+        for (barcode, grade, expected) in [
+            ("B-001", "B", false),
+            ("C-001", "C", false),
+            ("D-001", "D", true),
+        ] {
+            let mut record = input(batch_id, carton_id, barcode, grade, 1);
+            record.photos.clear();
+            assert_eq!(db.create_record(record).is_ok(), expected);
+        }
     }
 
     #[test]
